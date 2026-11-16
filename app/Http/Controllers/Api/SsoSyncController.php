@@ -14,15 +14,14 @@ class SsoSyncController extends Controller
      */
     public function index(Request $request)
     {
-        // Optional: you can add authorization check here if needed.
-        
+        // Akses dibatasi di routes/api.php (jwt.verify + check.role:admin).
+        // Hash password TIDAK pernah dikirim keluar dari E-Portal.
         $users = User::with(['roles', 'dataPribadi'])->get()->map(function ($user) {
             return [
                 'user_id' => $user->user_id,
                 'nama_lengkap' => $user->dataPribadi->nama_lengkap ?? null,
                 'email' => $user->email,
                 'username' => $user->npm ?? $user->nidn ?? $user->email, // Using npm/nidn/email as username
-                'password' => $user->password, // Send hashed password as requested by lecturer
                 'role' => $user->role,
                 'jabatan' => $user->roles->pluck('name'),
                 'is_verified' => $user->isverified,

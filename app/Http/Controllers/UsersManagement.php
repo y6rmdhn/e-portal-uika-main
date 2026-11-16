@@ -125,7 +125,7 @@ class UsersManagement extends Controller
             return response()->json(['message' => 'User deleted successfully'], 200);
             
         } catch (\Throwable $th) {
-            return response()->json(['message' => 'An error occurred', 'error' => $th->getMessage()], 500);
+            return response()->json(['message' => 'An error occurred', 'error' => (config('app.debug') ? $th->getMessage() : 'Terjadi kesalahan pada server.')], 500);
         }
     }
     

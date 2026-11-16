@@ -58,6 +58,13 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
+    /*
+    | URL dasar frontend E-Portal (termasuk sub-path bila ada, mis.
+    | https://eportal.uika-bogor.ac.id/eportal). Dipakai untuk redirect Google
+    | login & tautan reset password. Wajib di-set via FRONTEND_URL di .env.
+    */
+    'frontend_url' => env('FRONTEND_URL', env('APP_URL', 'http://localhost')),
+
     'asset_url' => env('ASSET_URL', null),
 
     'frontend_url' => env('FRONTEND_URL', 'http://localhost:5173'),

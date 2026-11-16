@@ -18,7 +18,10 @@ return [
     'paths' => ['*'],
 
     'allowed_methods' => ['*'],
-    'allowed_origins' => [
+    'allowed_origins' => array_values(array_filter(array_merge(
+        // Origin tambahan lewat env (pisahkan dengan koma), tanpa mengubah kode.
+        array_map('trim', explode(',', (string) env('CORS_EXTRA_ORIGINS', ''))),
+        env('APP_ENV') === 'production' ? [] : [
         'http://localhost:5173',
         'http://127.0.0.1:5173',
         'http://localhost:5174',
@@ -31,7 +34,8 @@ return [
         'http://127.0.0.1:8082',
         'http://localhost:8083',
         'http://127.0.0.1:8083',
-        'http://103.158.196.79',
+        ],
+        [
         'https://nl-siak.uika-bogor.ac.id',
         'https://nl-simpeg.uika-bogor.ac.id',
         'https://ucl.uika-bogor.ac.id',
@@ -39,7 +43,9 @@ return [
         'https://api-tias.ti.ft.uika-bogor.ac.id',
         'https://u-talent.uika-bogor.ac.id',
         'https://eportal.uika-bogor.ac.id',
-    ],
+        ]
+    ))),
+
 
     'allowed_origins_patterns' => [],
 

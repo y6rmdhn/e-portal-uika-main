@@ -205,7 +205,7 @@ class SystemController extends Controller
             return response()->json(['message' => 'Role permission deleted successfully']);
         } catch (\Exception $e) {
             // Tangani kesalahan jika terjadi
-            return response()->json(['message' => $e->getMessage()], 500);
+            return response()->json(['message' => (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.')], 500);
         }
     }
 

@@ -105,7 +105,7 @@ class SsoController extends Controller
             return response()->json([
                 'status'  => 500,
                 'valid'   => false,
-                'message' => $e->getMessage(),
+                'message' => (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'),
             ], 500);
         }
 

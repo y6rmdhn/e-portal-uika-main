@@ -55,7 +55,7 @@ class RegisterController extends Controller
                 return response()->json(['message' => 'internal server error', 'code' => 500], 500);
             }
         } catch (\Exception $e) {
-            return response()->json(['message' => $e->getMessage(), 'code' => 500]);
+            return response()->json(['message' => (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'), 'code' => 500]);
         }
     }
 
@@ -80,7 +80,7 @@ class RegisterController extends Controller
                 return response()->json(['message' => 'internal server error', 'code' => 500], 500);
             }
         } catch (ValidationException $e) {
-            return response()->json(['message' => $e->getMessage(), 'code' => 500]);
+            return response()->json(['message' => (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'), 'code' => 500]);
         }
     }
 
@@ -104,7 +104,7 @@ class RegisterController extends Controller
                 return response()->json(['message' => 'internal server error', 'code' => 500], 500);
             }
         } catch (ValidationException $e) {
-            return response()->json(['message' => $e->getMessage(), 'code' => 500]);
+            return response()->json(['message' => (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'), 'code' => 500]);
         }
     }
 
@@ -136,7 +136,7 @@ class RegisterController extends Controller
                 return response()->json(['message' => 'internal server error', 'code' => 500], 500);
             }
         } catch (ValidationException $e) {
-            return response()->json(['message' => $e->getMessage(), 'code' => 500]);
+            return response()->json(['message' => (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'), 'code' => 500]);
         }
     }    
 
@@ -161,7 +161,7 @@ class RegisterController extends Controller
                 return response()->json(['message' => 'internal server error', 'code' => 500], 500);
             }
         } catch (ValidationException $e) {
-            return response()->json(['message' => $e->getMessage(), 'code' => 500]);
+            return response()->json(['message' => (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'), 'code' => 500]);
         }
     }  
 }

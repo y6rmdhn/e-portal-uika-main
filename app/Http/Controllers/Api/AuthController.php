@@ -273,7 +273,7 @@ class AuthController extends Controller
             }
         } catch (\Exception $e) {
             DB::rollBack();
-            return response()->json(['status' => 500, 'message' => 'Registrasi gagal: ' . $e->getMessage()], 500);
+            return response()->json(['status' => 500, 'message' => 'Registrasi gagal: ' . (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.')], 500);
         }
 
         $message = $isDosenExt
@@ -434,35 +434,23 @@ class AuthController extends Controller
             $user = FacadesJWTAuth::parseToken()->authenticate();
             $userId = $user?->user_id;
 
-            \Log::info('SLO debug: userId=' . ($userId ?? 'NULL') . ' user=' . ($user ? 'found' : 'null'));
-
             FacadesJWTAuth::parseToken()->invalidate();
 
             $cookie = cookie()->forget('uika_sso_token');
 
-            // ── Back-Channel Logout ke semua aplikasi terintegrasi ──
+            // Buang cache user E-Portal supaya login berikutnya (mis. dengan role
+            // lain) tidak memakai data yang tertahan di cache.
             if ($userId) {
-                $secret = env('SIMPEG_API_KEY', 'secret_sso_uika');
-                $apps = [
-                    env('SIMPEG_API_URL', 'http://localhost:3000') . '/api/sso/logout',
-                    env('SIAKAD_API_URL', 'http://localhost:3000') . '/api/sso/logout',
-                    env('ELIBRARY_URL', 'http://localhost:8001') . '/sso/logout',
-                    env('UCL_URL', 'http://localhost:4242') . '/sso/logout',
-                    env('CBT_URL') . '/api/sso/logout',
-                ];
+                \Cache::forget('jwt_user_id_' . $userId);
+            }
 
-                foreach ($apps as $url) {
-                    try {
-                        \Log::info("SLO: hitting {$url} untuk user {$userId}");
-                        $response = \Illuminate\Support\Facades\Http::timeout(3)->post($url, [
-                            'user_id' => $userId,
-                            'secret'  => $secret,
-                        ]);
-                        \Log::info("SLO response dari {$url}: " . $response->status());
-                    } catch (\Exception $e) {
-                        \Log::warning("SLO gagal ke {$url}: " . $e->getMessage());
-                    }
-                }
+            // ── Back-Channel Logout ke semua aplikasi terintegrasi ──
+            // Dikirim PARALEL (satu aplikasi lambat tidak menahan yang lain) dan
+            // membawa `logged_out_at` (unix detik, jam E-Portal). Aplikasi tujuan
+            // hanya menolak token yang diterbitkan SEBELUM waktu ini, sehingga
+            // logout yang tiba terlambat tidak lagi memblokir login baru.
+            if ($userId) {
+                $this->broadcastLogout((string) $userId);
             }
 
             $this->activityLog->logForCurrentUser(
@@ -495,9 +483,85 @@ class AuthController extends Controller
             return response()->json([
                 'status'  => 500,
                 'success' => false,
-                'message' => $e->getMessage(),
+                'message' => (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'),
                 'data'    => []
             ], 500);
+        }
+    }
+
+    /** Bandingkan origin (skema, host, port) dua URL; hanya http/https. */
+    private function sameOrigin(string $a, string $b): bool
+    {
+        // Modul internal E-Portal memakai URL relatif (mis. /admin/roles):
+        // target_url harus persis sama, dan tidak boleh berbentuk //host.
+        if (str_starts_with($b, '/') && !str_starts_with($b, '//')) {
+            return $a === $b;
+        }
+
+        $pa = parse_url($a);
+        $pb = parse_url($b);
+        if (!$pa || !$pb || empty($pa['host']) || empty($pb['host'])) {
+            return false;
+        }
+        $schemeA = strtolower($pa['scheme'] ?? '');
+        $schemeB = strtolower($pb['scheme'] ?? '');
+        if (!in_array($schemeA, ['http', 'https'], true) || $schemeA !== $schemeB) {
+            return false;
+        }
+        $portA = $pa['port'] ?? ($schemeA === 'https' ? 443 : 80);
+        $portB = $pb['port'] ?? ($schemeB === 'https' ? 443 : 80);
+        // URL berisi userinfo (user:pass@host) ditolak: trik pengaburan host.
+        if (isset($pa['user']) || isset($pa['pass'])) {
+            return false;
+        }
+        return strtolower($pa['host']) === strtolower($pb['host']) && $portA === $portB;
+    }
+
+    /**
+     * Kirim back-channel logout ke seluruh aplikasi terintegrasi secara paralel.
+     * Kegagalan satu aplikasi hanya dicatat di log, tidak menggagalkan logout.
+     */
+    private function broadcastLogout(string $userId): void
+    {
+        $secret = config('services.sso.logout_secret');
+        if (!$secret) {
+            \Log::warning('SLO dilewati: SSO_LOGOUT_SECRET belum di-set.');
+            return;
+        }
+
+        $urls = array_filter([
+            config('services.simpeg.url')  ? rtrim(config('services.simpeg.url'), '/') . '/api/sso/logout' : null,
+            config('services.siakad.url')  ? rtrim(config('services.siakad.url'), '/') . '/api/sso/logout' : null,
+            env('ELIBRARY_URL')            ? rtrim(env('ELIBRARY_URL'), '/') . '/sso/logout' : null,
+            env('UCL_URL')                 ? rtrim(env('UCL_URL'), '/') . '/sso/logout' : null,
+            env('CBT_URL')                 ? rtrim(env('CBT_URL'), '/') . '/api/sso/logout' : null,
+        ]);
+
+        $payload = [
+            'user_id'       => $userId,
+            'secret'        => $secret,
+            'logged_out_at' => time(),
+        ];
+
+        try {
+            $responses = \Illuminate\Support\Facades\Http::pool(function ($pool) use ($urls, $payload) {
+                $requests = [];
+                foreach (array_values($urls) as $i => $url) {
+                    $requests[] = $pool->as((string) $i)->timeout(3)->post($url, $payload);
+                }
+                return $requests;
+            });
+
+            foreach (array_values($urls) as $i => $url) {
+                $r = $responses[(string) $i] ?? null;
+                if ($r instanceof \Illuminate\Http\Client\Response) {
+                    \Log::info("SLO {$url}: " . $r->status());
+                } else {
+                    \Log::warning("SLO gagal ke {$url}");
+                }
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('SLO pool error: ' . $e->getMessage());
         }
     }
 
@@ -587,7 +651,7 @@ class AuthController extends Controller
             return response()->json([
                 'status' => 500,
                 'success' => false,
-                'message' => 'Failed to retrieve user data: ' . $e->getMessage(),
+                'message' => 'Failed to retrieve user data: ' . (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'),
                 'data' => []
             ], 500);
         }
@@ -609,11 +673,11 @@ class AuthController extends Controller
                 ->first();
 
             if (!$user) {
-                return redirect('http://103.158.196.79/eportal/login?error=AkunTidakTerdaftar');
+                return redirect(rtrim(config('app.frontend_url'), '/') . '/login?error=AkunTidakTerdaftar');
             }
 
             if (!$user->isverified) {
-                return redirect('http://103.158.196.79/eportal/login?error=AkunBelumVerifikasi');
+                return redirect(rtrim(config('app.frontend_url'), '/') . '/login?error=AkunBelumVerifikasi');
             }
 
             $token = FacadesJWTAuth::fromUser($user);
@@ -633,11 +697,11 @@ class AuthController extends Controller
                 $isProduction ? 'None' : 'Lax'
             );
 
-            return redirect('http://103.158.196.79/eportal/auth/google/success')
+            return redirect(rtrim(config('app.frontend_url'), '/') . '/auth/google/success')
                 ->withCookie($cookie);
         } catch (\Exception $e) {
             \Log::error('Google login error: ' . $e->getMessage());
-            return redirect('http://103.158.196.79/eportal/login?error=GoogleLoginFailed');
+            return redirect(rtrim(config('app.frontend_url'), '/') . '/login?error=GoogleLoginFailed');
         }
     }
 
@@ -703,6 +767,18 @@ class AuthController extends Controller
                     'status'  => 400,
                     'message' => 'Missing required parameters.',
                 ], 400);
+            }
+
+            // target_url HARUS berasal dari aplikasi yang terdaftar di E-Portal:
+            // origin-nya (skema + host + port) wajib sama dengan URL modul.
+            // Tanpa ini, link buatan penyerang bisa membawa token SSO ke domain
+            // lain (open redirect + pencurian token).
+            $moduleForTarget = \App\Models\AppModule::find($appModule_id);
+            if (!$moduleForTarget || !$this->sameOrigin((string) $targetUrl, (string) $moduleForTarget->url)) {
+                return response()->json([
+                    'status'  => 422,
+                    'message' => 'target_url tidak sesuai dengan aplikasi terdaftar.',
+                ], 422);
             }
 
             // Authorization check: Verify user actually possesses this role/jabatan mapping locally,
@@ -784,7 +860,7 @@ class AuthController extends Controller
             \Log::error('SSO Redirect Error: ' . $e->getMessage());
             return response()->json([
                 'status'  => 401,
-                'message' => 'Session invalid or expired. Error: ' . $e->getMessage(),
+                'message' => 'Session invalid or expired. Error: ' . (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'),
             ], 401);
         }
     }
@@ -895,7 +971,7 @@ class AuthController extends Controller
             return response()->json([
                 'status' => 500,
                 'success' => false,
-                'message' => 'An error occurred while sending the password reset link: ' . $e->getMessage(),
+                'message' => 'An error occurred while sending the password reset link: ' . (config('app.debug') ? $e->getMessage() : 'Terjadi kesalahan pada server.'),
                 'data' => []
             ], 500);
         }

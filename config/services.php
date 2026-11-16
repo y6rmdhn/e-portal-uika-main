@@ -41,4 +41,11 @@ return [
     'siakad' => [
         'url' => env('SIAKAD_API_URL', 'http://localhost:3000'),
     ],
+    // Secret back-channel logout E-Portal -> aplikasi lain. WAJIB di-set di .env
+    // (tanpa nilai default). Sama dengan EXTERNAL_SYNC_API_KEY? JANGAN: pakai
+    // kunci terpisah dari kunci sinkronisasi.
+    'sso' => [
+        'logout_secret' => env('SSO_LOGOUT_SECRET'),
+        'provision_key' => env('SSO_PROVISION_KEY'),
+    ],
 ];

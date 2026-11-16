@@ -30,6 +30,13 @@ trait ApiResponse
         int $statusCode = 500,
         mixed $errors = null
     ): JsonResponse {
+        // Galat server (5xx) tidak boleh membocorkan detail internal (SQL, path,
+        // nama tabel) ke klien: catat di log, kirim pesan umum.
+        if ($statusCode >= 500 && !config('app.debug')) {
+            \Log::error('API error 5xx: ' . $message);
+            $message = 'Terjadi kesalahan pada server. Silakan coba lagi.';
+        }
+
         $response = [
             'status'  => false,
             'message' => $message,

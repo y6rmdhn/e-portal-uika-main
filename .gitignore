@@ -3,9 +3,10 @@
 /public/storage
 /storage/*.key
 /vendor
+
 .env
-.env.production
-.env.backup
+.env.*
+!.env.example
 .phpunit.result.cache
 docker-compose.override.yml
 Homestead.json
@@ -14,3 +15,13 @@ npm-debug.log
 yarn-error.log
 /.idea
 /.vscode
+
+# Dump database, hasil debug & skrip sementara: JANGAN pernah di-commit
+*.sql
+*.sql.gz
+*.dump
+*.bak
+reset_output.json
+scratch_*.php
+/public/.DS_Store
+.DS_Store

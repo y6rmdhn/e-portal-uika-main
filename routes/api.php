@@ -120,6 +120,10 @@ Route::group(['middleware' => ['jwt.verify']], function () {
         Route::get('/export', [UserController::class, 'export'])->name('export');
         Route::post('/import', [UserController::class, 'import'])->name('import');
 
+        // Sinkronkan user terpilih ke UCL / SIAKAD / SIMPEG (hanya admin).
+        Route::get('/sync-apps/targets', [\App\Http\Controllers\Api\UserAppSyncController::class, 'targets'])->name('sync-apps.targets');
+        Route::post('/sync-apps', [\App\Http\Controllers\Api\UserAppSyncController::class, 'sync'])->name('sync-apps');
+
         Route::prefix('dashboard')->group(function () {
             Route::get('stats', [DashboardController::class, 'stats']);
             Route::get('active-users', [DashboardController::class, 'activeUsersChart']);
@@ -250,4 +254,7 @@ Route::group(['middleware' => ['jwt.verify']], function () {
         Route::get('/{id}/activity-logs', [UserController::class, 'activityLogs'])->name('activity-logs');
     });
 });
-Route::get('/sso/users-sync', [\App\Http\Controllers\Api\SsoSyncController::class, 'index']);
+// Daftar user untuk halaman admin "SSO Users": hanya admin yang sudah login.
+// (Sebelumnya TERBUKA tanpa autentikasi dan ikut memuat hash password semua user.)
+Route::get('/sso/users-sync', [\App\Http\Controllers\Api\SsoSyncController::class, 'index'])
+    ->middleware(['jwt.verify', 'check.role:admin']);

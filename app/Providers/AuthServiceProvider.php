@@ -27,7 +27,7 @@ class AuthServiceProvider extends ServiceProvider
         $this->registerPolicies();
 
         ResetPassword::createUrlUsing(function ($notifiable, string $token) {
-        return 'http://103.158.196.79/eportal/reset-password?token=' . $token . '&email=' . urlencode($notifiable->email);
+        return rtrim(config('app.frontend_url'), '/') . '/reset-password?token=' . $token . '&email=' . urlencode($notifiable->email);
     });
     }
 }
