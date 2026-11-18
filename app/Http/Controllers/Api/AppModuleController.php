@@ -76,9 +76,10 @@ class AppModuleController extends Controller
     public function store(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'name' => 'required|string|max:100|unique:app_module,name',
-            'url'  => 'required|string|max:255',
-            'icon' => 'nullable|image|mimes:png,jpg,jpeg,svg,webp|max:2048',
+            'name'      => 'required|string|max:100|unique:app_module,name',
+            'url'       => 'required|string|max:255',
+            'icon'      => 'nullable|image|mimes:png,jpg,jpeg,svg,webp|max:2048',
+            'is_active' => 'sometimes|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -95,9 +96,10 @@ class AppModuleController extends Controller
         }
 
         $appModule = AppModule::create([
-            'name' => $request->name,
-            'url'  => $request->url,
-            'icon' => $iconPath,
+            'name'      => $request->name,
+            'url'       => $request->url,
+            'icon'      => $iconPath,
+            'is_active' => $request->has('is_active') ? $request->boolean('is_active') : true,
         ]);
 
         // Automatically generate SSO Client credentials linked to this AppModule
@@ -141,9 +143,10 @@ class AppModuleController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'name' => 'sometimes|required|string|max:100|unique:app_module,name,' . $id,
-            'url'  => 'sometimes|required|string|max:255',
-            'icon' => 'nullable|image|mimes:png,jpg,jpeg,svg,webp|max:2048',
+            'name'      => 'sometimes|required|string|max:100|unique:app_module,name,' . $id,
+            'url'       => 'sometimes|required|string|max:255',
+            'icon'      => 'nullable|image|mimes:png,jpg,jpeg,svg,webp|max:2048',
+            'is_active' => 'sometimes|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -155,12 +158,24 @@ class AppModuleController extends Controller
         }
 
         $updateData = $request->only('name', 'url');
+        if ($request->has('is_active')) {
+            $updateData['is_active'] = $request->boolean('is_active');
+        }
         if ($request->hasFile('icon')) {
             $this->deleteOldIcon($appModule->icon);
             $updateData['icon'] = $this->storeIcon($request);
         }
 
         $appModule->update($updateData);
+
+        $wasActive = (bool) $appModule->getOriginal('is_active');
+        if ($request->has('is_active') && $wasActive !== $appModule->is_active) {
+            $this->logActivity(
+                ActivityLogService::TYPE_APP_MODULE_UPDATE,
+                ($appModule->is_active ? 'Mengaktifkan' : 'Menonaktifkan') . " modul aplikasi: {$appModule->name}",
+                ['app_module_id' => $appModule->id, 'name' => $appModule->name, 'is_active' => $appModule->is_active]
+            );
+        }
 
         if ($appModule->ssoClient) {
             $appModule->ssoClient->update([

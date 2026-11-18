@@ -25,9 +25,14 @@ class AppModule extends Authenticatable
         'name',
         'url',
         'icon',
+        'is_active',
     ];
 
     protected $appends = ['icon_url'];
+
+    protected $casts = [
+        'is_active' => 'boolean',
+    ];
 
     /**
      * Return full public URL for the icon, or null if not set.

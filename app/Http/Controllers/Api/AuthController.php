@@ -774,7 +774,19 @@ class AuthController extends Controller
             // Tanpa ini, link buatan penyerang bisa membawa token SSO ke domain
             // lain (open redirect + pencurian token).
             $moduleForTarget = \App\Models\AppModule::find($appModule_id);
-            if (!$moduleForTarget || !$this->sameOrigin((string) $targetUrl, (string) $moduleForTarget->url)) {
+            if (!$moduleForTarget) {
+                return response()->json([
+                    'status'  => 422,
+                    'message' => 'target_url tidak sesuai dengan aplikasi terdaftar.',
+                ], 422);
+            }
+            if (!$moduleForTarget->is_active) {
+                return response()->json([
+                    'status'  => 403,
+                    'message' => 'Aplikasi ini sedang tidak aktif.',
+                ], 403);
+            }
+            if (!$this->sameOrigin((string) $targetUrl, (string) $moduleForTarget->url)) {
                 return response()->json([
                     'status'  => 422,
                     'message' => 'target_url tidak sesuai dengan aplikasi terdaftar.',

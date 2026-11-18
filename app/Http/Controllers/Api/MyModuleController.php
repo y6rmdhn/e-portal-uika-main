@@ -22,9 +22,10 @@ class MyModuleController extends Controller
 
         $isGlobalAdmin = in_array(strtolower($user->role ?? ''), ['admin', 'super-admin']) || $user->hasAnyRole(['admin', 'super-admin']);
 
-        // Admin & super-admin dapat akses ke semua modul
+        // Admin & super-admin dapat akses ke semua modul (tapi tetap cuma yang aktif
+        // -- modul nonaktif memang sengaja tidak boleh muncul kemana pun, termasuk ke admin).
         if ($isGlobalAdmin) {
-            $modules = AppModule::orderBy('name')->get();
+            $modules = AppModule::where('is_active', true)->orderBy('name')->get();
 
             return ResponseBuilder::success(200, 'success', [
                 'is_admin'   => true,
@@ -41,6 +42,7 @@ class MyModuleController extends Controller
             ->values();
 
         $modules = AppModule::whereIn('id', $permissionModuleIds)
+            ->where('is_active', true)
             ->orderBy('name')
             ->get();
 
