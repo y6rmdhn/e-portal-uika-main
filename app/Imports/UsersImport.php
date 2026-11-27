@@ -122,172 +122,89 @@ class UsersImport implements ToCollection, WithHeadingRow, SkipsOnError
     {
         foreach ($rows as $row) {
             try {
-                // Skip baris kosong - kalau email kosong langsung skip
-                if (empty(trim($row['email'] ?? ''))) {
-                    continue;
-                }
+                // Setiap baris dibungkus transaksi/savepoint sendiri, supaya
+                // kalau satu baris gagal (error SQL asli), baris lain tidak
+                // ikut ter-abort (Postgres mengabort seluruh transaksi kalau
+                // ada query gagal, dan Excel::import() membungkus semua baris
+                // dalam satu transaksi besar di koneksi default).
+                DB::connection('pgsql')->transaction(function () use ($row) {
+                    $this->processRow($row);
+                });
+            } catch (\Exception $e) {
+                $this->failed[] = [
+                    'email'  => $row['email'] ?? '?',
+                    'reason' => $e->getMessage(),
+                ];
+            }
+        }
+    }
 
-                // Validasi email
-                if (!filter_var($row['email'], FILTER_VALIDATE_EMAIL)) {
-                    $this->failed[] = [
-                        'email'  => $row['email'],
-                        'reason' => 'Format email tidak valid.',
-                    ];
-                    continue;
-                }
+    private function processRow(Collection $row): void
+    {
+        // Skip baris kosong - kalau email kosong langsung skip
+        if (empty(trim($row['email'] ?? ''))) {
+            return;
+        }
 
-                // -- Validasi & normalisasi role (case-insensitive, trim) --
-                $roleInput = strtolower(trim($row['role'] ?? ''));
+        // Validasi email
+        if (!filter_var($row['email'], FILTER_VALIDATE_EMAIL)) {
+            $this->failed[] = [
+                'email'  => $row['email'],
+                'reason' => 'Format email tidak valid.',
+            ];
+            return;
+        }
 
-                if (!isset($this->roleMap[$roleInput])) {
-                    $this->failed[] = [
-                        'email'  => $row['email'],
-                        'reason' => "Role '{$row['role']}' tidak dikenali. Gunakan: Mahasiswa, Dosen, Admin, Pegawai, atau Dosen_Ext.",
-                    ];
-                    continue;
-                }
+        // -- Validasi & normalisasi role (case-insensitive, trim) --
+        $roleInput = strtolower(trim($row['role'] ?? ''));
 
-                $role     = $this->roleMap[$roleInput];
-                $nidn     = (!empty($row['nidn']) && $row['nidn'] !== '-') ? trim($row['nidn']) : null;
-                $npm      = (!empty($row['npm'])  && $row['npm']  !== '-') ? trim($row['npm'])  : null;
-                $nama     = !empty($row['nama'])     ? trim($row['nama'])     : null;
-                $noHp     = trim((string) ($row['no_hp'] ?? $row['telepon'] ?? $row['no_telp'] ?? $row['phone'] ?? ''));
-                $noHp     = $noHp !== '' ? mb_substr($noHp, 0, 50) : null;
-                $password = !empty($row['password']) ? trim($row['password']) : 'password123';
-                $jabatan  = !empty($row['jabatan'])  ? trim($row['jabatan'])  : null;
-                $unit     = !empty($row['unit'])     ? trim($row['unit'])     : null;
+        if (!isset($this->roleMap[$roleInput])) {
+            $this->failed[] = [
+                'email'  => $row['email'],
+                'reason' => "Role '{$row['role']}' tidak dikenali. Gunakan: Mahasiswa, Dosen, Admin, Pegawai, atau Dosen_Ext.",
+            ];
+            return;
+        }
 
-                // Cek email sudah ada
-                $existing = DB::connection('pgsql')
-                    ->table('tb_users')
-                    ->where('email', $row['email'])
-                    ->first();
+        $role     = $this->roleMap[$roleInput];
+        $nidn     = (!empty($row['nidn']) && $row['nidn'] !== '-') ? trim($row['nidn']) : null;
+        $npm      = (!empty($row['npm'])  && $row['npm']  !== '-') ? trim($row['npm'])  : null;
+        $nama     = !empty($row['nama'])     ? trim($row['nama'])     : null;
+        $noHp     = trim((string) ($row['no_hp'] ?? $row['telepon'] ?? $row['no_telp'] ?? $row['phone'] ?? ''));
+        $noHp     = $noHp !== '' ? mb_substr($noHp, 0, 50) : null;
+        $password = !empty($row['password']) ? trim($row['password']) : 'password123';
+        $jabatan  = !empty($row['jabatan'])  ? trim($row['jabatan'])  : null;
+        $unit     = !empty($row['unit'])     ? trim($row['unit'])     : null;
 
-                if ($existing) {
-                    if ($existing->deleted_at !== null) {
-                        // -- Restore soft-deleted user --
-                        [$jabatanId, $jabatanModel] = $this->resolveJabatan($role, $jabatan);
+        // Cek email sudah ada
+        $existing = DB::connection('pgsql')
+            ->table('tb_users')
+            ->where('email', $row['email'])
+            ->first();
 
-                        if (!$jabatanModel && $role === 'Pegawai' && $jabatan) {
-                            \Log::warning("Import (restore): jabatan '{$jabatan}' tidak ditemukan untuk {$row['email']}");
-                        }
-
-                        DB::connection('pgsql')->table('tb_users')
-                            ->where('email', $row['email'])
-                            ->update([
-                                'role'       => $role,
-                                'nidn'       => $nidn,
-                                'npm'        => $npm,
-                                'role_id'    => $jabatanId,
-                                'deleted_at' => null,
-                                'updated_at' => now(),
-                            ]);
-
-                        $this->applyJabatan($existing->user_id, $row['email'], $jabatanId, $jabatanModel);
-
-                        // -- Auto-assign unit (restore) --
-                        if ($unit) {
-                            $unitModel = Unit::where('code', $unit)->first();
-
-                            if (!$unitModel) {
-                                $unitModel = Unit::whereRaw(
-                                    "LOWER(nama_unit) LIKE ?",
-                                    ['%' . strtolower($unit) . '%']
-                                )->first();
-                            }
-
-                            if ($unitModel && $jabatanId) {
-                                UserJabatanUnit::firstOrCreate([
-                                    'user_id'    => $existing->user_id,
-                                    'jabatan_id' => $jabatanId,
-                                    'unit_id'    => $unitModel->id,
-                                ]);
-
-                                DB::connection('pgsql')
-                                    ->table('tb_users')
-                                    ->where('user_id', $existing->user_id)
-                                    ->update(['department_code' => $unitModel->code]);
-                            }
-                        }
-
-                        $this->imported[] = $row['email'];
-                    } else {
-                        $this->failed[] = [
-                            'email'  => $row['email'],
-                            'reason' => 'Email sudah terdaftar.',
-                        ];
-                    }
-                    continue;
-                }
-
-                // Cek NIDN duplikat
-                if ($nidn) {
-                    $nidnExists = DB::connection('pgsql')
-                        ->table('tb_users')
-                        ->whereRaw("TRIM(nidn) = ?", [$nidn])
-                        ->whereNull('deleted_at')
-                        ->exists();
-
-                    if ($nidnExists) {
-                        $this->failed[] = [
-                            'email'  => $row['email'],
-                            'reason' => "NIDN {$nidn} sudah terdaftar di sistem.",
-                        ];
-                        continue;
-                    }
-                }
-
-                // Cek NPM duplikat
-                if ($npm) {
-                    $npmExists = DB::connection('pgsql')
-                        ->table('tb_users')
-                        ->whereRaw("TRIM(npm) = ?", [$npm])
-                        ->whereNull('deleted_at')
-                        ->exists();
-
-                    if ($npmExists) {
-                        $this->failed[] = [
-                            'email'  => $row['email'],
-                            'reason' => "NPM {$npm} sudah terdaftar di sistem.",
-                        ];
-                        continue;
-                    }
-                }
-
-                $userId = Str::uuid()->toString();
-
-                // Insert ke tb_users pgsql
-                DB::connection('pgsql')->table('tb_users')->insert([
-                    'user_id'    => $userId,
-                    'email'      => $row['email'],
-                    'password'   => Hash::make($password),
-                    'role'       => $role,
-                    'nidn'       => $nidn,
-                    'npm'        => $npm,
-                    'isverified' => true,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-
-                // Insert ke tb_data_pribadi
-                DB::connection('pgsql')->table('tb_data_pribadi')->insert([
-                    'dp_id'        => Str::uuid()->toString(),
-                    'user_id'      => $userId,
-                    'nama_lengkap' => $nama,
-                    'email'        => $row['email'],
-                    'no_hp'        => $noHp,
-                ]);
-
-                // -- Auto-assign jabatan --
+        if ($existing) {
+            if ($existing->deleted_at !== null) {
+                // -- Restore soft-deleted user --
                 [$jabatanId, $jabatanModel] = $this->resolveJabatan($role, $jabatan);
 
                 if (!$jabatanModel && $role === 'Pegawai' && $jabatan) {
-                    \Log::warning("Import: jabatan '{$jabatan}' tidak ditemukan untuk {$row['email']}");
+                    \Log::warning("Import (restore): jabatan '{$jabatan}' tidak ditemukan untuk {$row['email']}");
                 }
 
-                $this->applyJabatan($userId, $row['email'], $jabatanId, $jabatanModel);
+                DB::connection('pgsql')->table('tb_users')
+                    ->where('email', $row['email'])
+                    ->update([
+                        'role'       => $role,
+                        'nidn'       => $nidn,
+                        'npm'        => $npm,
+                        'role_id'    => $jabatanId,
+                        'deleted_at' => null,
+                        'updated_at' => now(),
+                    ]);
 
-                // -- Auto-assign unit --
+                $this->applyJabatan($existing->user_id, $row['email'], $jabatanId, $jabatanModel);
+
+                // -- Auto-assign unit (restore) --
                 if ($unit) {
                     $unitModel = Unit::where('code', $unit)->first();
 
@@ -300,26 +217,121 @@ class UsersImport implements ToCollection, WithHeadingRow, SkipsOnError
 
                     if ($unitModel && $jabatanId) {
                         UserJabatanUnit::firstOrCreate([
-                            'user_id'    => $userId,
+                            'user_id'    => $existing->user_id,
                             'jabatan_id' => $jabatanId,
                             'unit_id'    => $unitModel->id,
                         ]);
 
                         DB::connection('pgsql')
                             ->table('tb_users')
-                            ->where('user_id', $userId)
+                            ->where('user_id', $existing->user_id)
                             ->update(['department_code' => $unitModel->code]);
                     }
                 }
 
                 $this->imported[] = $row['email'];
-            } catch (\Exception $e) {
+            } else {
                 $this->failed[] = [
-                    'email'  => $row['email'] ?? '?',
-                    'reason' => $e->getMessage(),
+                    'email'  => $row['email'],
+                    'reason' => 'Email sudah terdaftar.',
                 ];
             }
+            return;
         }
+
+        // Cek NIDN duplikat
+        if ($nidn) {
+            $nidnExists = DB::connection('pgsql')
+                ->table('tb_users')
+                ->whereRaw("TRIM(nidn) = ?", [$nidn])
+                ->whereNull('deleted_at')
+                ->exists();
+
+            if ($nidnExists) {
+                $this->failed[] = [
+                    'email'  => $row['email'],
+                    'reason' => "NIDN {$nidn} sudah terdaftar di sistem.",
+                ];
+                return;
+            }
+        }
+
+        // Cek NPM duplikat
+        if ($npm) {
+            $npmExists = DB::connection('pgsql')
+                ->table('tb_users')
+                ->whereRaw("TRIM(npm) = ?", [$npm])
+                ->whereNull('deleted_at')
+                ->exists();
+
+            if ($npmExists) {
+                $this->failed[] = [
+                    'email'  => $row['email'],
+                    'reason' => "NPM {$npm} sudah terdaftar di sistem.",
+                ];
+                return;
+            }
+        }
+
+        $userId = Str::uuid()->toString();
+
+        // Insert ke tb_users pgsql
+        DB::connection('pgsql')->table('tb_users')->insert([
+            'user_id'    => $userId,
+            'email'      => $row['email'],
+            'password'   => Hash::make($password),
+            'role'       => $role,
+            'nidn'       => $nidn,
+            'npm'        => $npm,
+            'isverified' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Insert ke tb_data_pribadi
+        DB::connection('pgsql')->table('tb_data_pribadi')->insert([
+            'dp_id'        => Str::uuid()->toString(),
+            'user_id'      => $userId,
+            'nama_lengkap' => $nama,
+            'email'        => $row['email'],
+            'no_hp'        => $noHp,
+        ]);
+
+        // -- Auto-assign jabatan --
+        [$jabatanId, $jabatanModel] = $this->resolveJabatan($role, $jabatan);
+
+        if (!$jabatanModel && $role === 'Pegawai' && $jabatan) {
+            \Log::warning("Import: jabatan '{$jabatan}' tidak ditemukan untuk {$row['email']}");
+        }
+
+        $this->applyJabatan($userId, $row['email'], $jabatanId, $jabatanModel);
+
+        // -- Auto-assign unit --
+        if ($unit) {
+            $unitModel = Unit::where('code', $unit)->first();
+
+            if (!$unitModel) {
+                $unitModel = Unit::whereRaw(
+                    "LOWER(nama_unit) LIKE ?",
+                    ['%' . strtolower($unit) . '%']
+                )->first();
+            }
+
+            if ($unitModel && $jabatanId) {
+                UserJabatanUnit::firstOrCreate([
+                    'user_id'    => $userId,
+                    'jabatan_id' => $jabatanId,
+                    'unit_id'    => $unitModel->id,
+                ]);
+
+                DB::connection('pgsql')
+                    ->table('tb_users')
+                    ->where('user_id', $userId)
+                    ->update(['department_code' => $unitModel->code]);
+            }
+        }
+
+        $this->imported[] = $row['email'];
     }
 
     public function rules(): array
