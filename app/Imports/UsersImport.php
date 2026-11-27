@@ -170,6 +170,8 @@ class UsersImport implements ToCollection, WithHeadingRow, SkipsOnError
         $nidn     = (!empty($row['nidn']) && $row['nidn'] !== '-') ? trim($row['nidn']) : null;
         $npm      = (!empty($row['npm'])  && $row['npm']  !== '-') ? trim($row['npm'])  : null;
         $nama     = !empty($row['nama'])     ? trim($row['nama'])     : null;
+        $nip      = trim((string) ($row['nip'] ?? ''));
+        $nip      = $nip !== '' ? mb_substr($nip, 0, 30) : null;
         $noHp     = trim((string) ($row['no_hp'] ?? $row['telepon'] ?? $row['no_telp'] ?? $row['phone'] ?? ''));
         $noHp     = $noHp !== '' ? mb_substr($noHp, 0, 50) : null;
         $password = !empty($row['password']) ? trim($row['password']) : 'password123';
@@ -273,6 +275,23 @@ class UsersImport implements ToCollection, WithHeadingRow, SkipsOnError
             }
         }
 
+        // Cek NIP duplikat
+        if ($nip) {
+            $nipExists = DB::connection('pgsql')->table('tb_data_pribadi as dp')
+                ->join('tb_users as u', 'u.user_id', '=', 'dp.user_id')
+                ->whereRaw('TRIM(dp.nip) = ?', [$nip])
+                ->whereNull('u.deleted_at')
+                ->exists();
+
+            if ($nipExists) {
+                $this->failed[] = [
+                    'email'  => $row['email'],
+                    'reason' => "NIP {$nip} sudah terdaftar di sistem.",
+                ];
+                return;
+            }
+        }
+
         $userId = Str::uuid()->toString();
 
         // Insert ke tb_users pgsql
@@ -295,6 +314,7 @@ class UsersImport implements ToCollection, WithHeadingRow, SkipsOnError
             'nama_lengkap' => $nama,
             'email'        => $row['email'],
             'no_hp'        => $noHp,
+            'nip'          => $nip,
         ]);
 
         // -- Auto-assign jabatan --
