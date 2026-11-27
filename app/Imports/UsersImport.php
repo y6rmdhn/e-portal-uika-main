@@ -83,6 +83,20 @@ class UsersImport implements ToCollection, WithHeadingRow, SkipsOnError
             if ($jabatanModel) {
                 $jabatanId = $jabatanModel->id;
             }
+            // Jabatan diisi di file tapi tidak ketemu di master: jabatanId
+            // tetap null, supaya tetap ter-log sebagai perlu dicek manual
+            // (lihat pemanggil resolveJabatan()) — tidak di-fallback ke
+            // jabatan generik supaya kesalahan ketik tidak tersembunyi.
+        } elseif ($role === 'Pegawai') {
+            // Pegawai tanpa kolom jabatan di file sama sekali: beri jabatan
+            // generik "Pegawai" (dibuat sekali, idempotent) supaya tidak
+            // tampil "Tidak Ada Jabatan" di admin panel. Permission-nya
+            // kosong sampai di-set manual lewat menu Roles & Permissions.
+            $jabatanModel = Jabatan::firstOrCreate(
+                ['name' => 'Pegawai'],
+                ['nama_jabatan' => 'Pegawai', 'guard_name' => 'web']
+            );
+            $jabatanId = $jabatanModel->id;
         } else {
             $jabatanId = $this->jabatanMap[$role] ?? null;
             if ($jabatanId) {

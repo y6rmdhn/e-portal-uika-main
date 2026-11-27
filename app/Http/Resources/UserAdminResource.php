@@ -24,6 +24,7 @@ class UserAdminResource extends JsonResource
             'role'          => $this->role,
             'nidn'          => $this->nidn,
             'npm'           => $this->npm,
+            'nip'           => $dataPribadi?->nip,
             'nik'           => $dataPribadi?->nik, // ← BARU: khusus Dosen_Ext, diambil dari tb_data_pribadi
             'nama_lengkap'  => $dataPribadi?->nama_lengkap,  // ← tambah
             'instansi_ext'  => $dataPribadi?->instansi_ext,
