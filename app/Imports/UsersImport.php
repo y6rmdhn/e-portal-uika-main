@@ -151,6 +151,8 @@ class UsersImport implements ToCollection, WithHeadingRow, SkipsOnError
                 $nidn     = (!empty($row['nidn']) && $row['nidn'] !== '-') ? trim($row['nidn']) : null;
                 $npm      = (!empty($row['npm'])  && $row['npm']  !== '-') ? trim($row['npm'])  : null;
                 $nama     = !empty($row['nama'])     ? trim($row['nama'])     : null;
+                $noHp     = trim((string) ($row['no_hp'] ?? $row['telepon'] ?? $row['no_telp'] ?? $row['phone'] ?? ''));
+                $noHp     = $noHp !== '' ? mb_substr($noHp, 0, 50) : null;
                 $password = !empty($row['password']) ? trim($row['password']) : 'password123';
                 $jabatan  = !empty($row['jabatan'])  ? trim($row['jabatan'])  : null;
                 $unit     = !empty($row['unit'])     ? trim($row['unit'])     : null;
@@ -273,6 +275,7 @@ class UsersImport implements ToCollection, WithHeadingRow, SkipsOnError
                     'user_id'      => $userId,
                     'nama_lengkap' => $nama,
                     'email'        => $row['email'],
+                    'no_hp'        => $noHp,
                 ]);
 
                 // -- Auto-assign jabatan --
