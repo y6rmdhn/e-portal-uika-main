@@ -31,11 +31,15 @@ class UserRepository implements UserRepositoryInterface
         }
 
         if (!empty($filters['search'])) {
-            $search = $filters['search'];
+            $search = addcslashes(trim($filters['search']), '\\%_');
             $query->where(function ($q) use ($search) {
-                $q->where('email', 'like', "%{$search}%")
-                    ->orWhere('nidn', 'like', "%{$search}%")
-                    ->orWhere('npm', 'like', "%{$search}%");
+                $q->where('email', 'ilike', "%{$search}%")
+                    ->orWhere('nidn', 'ilike', "%{$search}%")
+                    ->orWhere('npm', 'ilike', "%{$search}%")
+                    ->orWhereHas('dataPribadi', function ($dq) use ($search) {
+                        $dq->where('nama_lengkap', 'ilike', "%{$search}%")
+                           ->orWhereRaw('nik::text ilike ?', ["%{$search}%"]);
+                    });
             });
         }
 

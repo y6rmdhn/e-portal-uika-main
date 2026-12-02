@@ -47,7 +47,8 @@ class UsersExport implements FromCollection, WithHeadings, WithMapping, WithStyl
                 $q->where('u.email', 'ilike', "%{$search}%")
                   ->orWhere('u.nidn', 'ilike', "%{$search}%")
                   ->orWhere('u.npm', 'ilike', "%{$search}%")
-                  ->orWhere('dp.nama_lengkap', 'ilike', "%{$search}%");
+                  ->orWhere('dp.nama_lengkap', 'ilike', "%{$search}%")
+                  ->orWhereRaw('dp.nik::text ilike ?', ["%{$search}%"]);
             });
         }
 
